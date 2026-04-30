@@ -1,0 +1,55 @@
+# Node
+node_modules/
+dist/
+.vite/
+*.local
+.next/
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# Database
+db/
+*.db
+*.db-journal
+
+# Environment
+.env
+.env.local
+.env.production
+.env.staging
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+npm-debug.log*
+dev.log
+server.log
+
+# Build
+build/
+out/
+coverage/
+
+# Cache
+.cache/
+.turbo/
+.eslintcache
+
+# Misc
+*.tsbuildinfo
+.vercel
+.netlify
