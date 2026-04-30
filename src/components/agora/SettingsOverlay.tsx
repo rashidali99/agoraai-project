@@ -1,4 +1,3 @@
-'use client';
 
 import React, { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
@@ -251,6 +250,7 @@ function ConfigureProviderDialog({ provider, isOpen, onClose, onSave }: {
         baseUrl: provider.baseUrl,
         apiKey,
         model,
+        type: provider.id === 'ollama' ? 'custom' as const : provider.id as any,
         supportedProviderId: provider.id,
       });
       setApiKey('');
@@ -344,7 +344,7 @@ function AddCustomProviderDialog({ isOpen, onClose, onSave }: { isOpen: boolean;
 
   const handleSave = () => {
     if (name && baseUrl && model) {
-      onSave({ name, baseUrl, apiKey, model });
+      onSave({ name, baseUrl, apiKey, model, type: 'custom' as const });
       setName(''); setBaseUrl(''); setApiKey(''); setModel('');
       onClose();
     }

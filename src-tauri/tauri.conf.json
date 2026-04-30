@@ -1,33 +1,41 @@
 {
-  "$schema": "https://raw.githubusercontent.com/nicoverbruggen/tauri-v2-schema/main/schema.json",
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "agora",
   "version": "0.1.0",
   "identifier": "com.agora.app",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist"
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [
       {
-        "title": "AgoraAI",
+        "title": "Agora",
         "width": 1280,
         "height": 820,
         "minWidth": 880,
         "minHeight": 600,
+        "resizable": true,
+        "fullscreen": false,
         "decorations": false,
-        "center": true
+        "transparent": false
       }
     ],
     "security": {
       "csp": null
     }
   },
-  "plugins": {
-    "log": {
-      "level": "info"
-    }
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
   }
 }

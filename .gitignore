@@ -1,55 +1,37 @@
-# Node
+# Dependencies
 node_modules/
+
+# Build output
 dist/
-.vite/
-*.local
 .next/
+out/
 
-# Rust / Tauri
+# Tauri
 src-tauri/target/
-src-tauri/gen/
-
-# Database
-db/
-*.db
-*.db-journal
-
-# Environment
-.env
-.env.local
-.env.production
-.env.staging
-.env.*.local
 
 # IDE
 .vscode/
 .idea/
 *.swp
 *.swo
-*~
 
 # OS
 .DS_Store
 Thumbs.db
-desktop.ini
+
+# Environment
+.env
+.env.local
+.env.*.local
 
 # Logs
 *.log
 npm-debug.log*
-dev.log
-server.log
 
-# Build
-build/
-out/
-coverage/
+# Lock files (optional - uncomment if you want to exclude)
+# package-lock.json
+# bun.lock
 
-# Cache
-.cache/
-.turbo/
-.eslintcache
-
-# Misc
-*.tsbuildinfo
-.vercel
-.netlify
+# Database
+*.db
+db/

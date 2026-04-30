@@ -1,6 +1,7 @@
 {
+  "$schema": "../node_modules/@tauri-apps/cli/schema.json",
   "identifier": "default",
-  "description": "Default capability for AgoraAI",
+  "description": "Capability for the main window",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -11,10 +12,6 @@
     "core:window:allow-start-dragging",
     "core:window:allow-is-maximized",
     "dialog:default",
-    "dialog:allow-open",
-    "shell:default",
-    "shell:allow-execute",
-    "shell:allow-spawn",
-    "fs:default"
+    "dialog:allow-open"
   ]
 }

@@ -1,4 +1,4 @@
-pub mod agent;
-pub mod fs;
-pub mod settings;
-pub mod shell;
+pub mod diagnostics_commands;
+pub mod file_commands;
+pub mod indexer_commands;
+pub mod session_commands;

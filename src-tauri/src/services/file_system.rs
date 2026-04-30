@@ -1,15 +1,7 @@
-//! Workspace filesystem service with change tracking.
-//!
-//! All paths are resolved relative to the current workspace root.
-//! Every write/edit is recorded as a `FileChange` so the UI can show diffs
-//! and the user can accept or revert individual changes.
-
-use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-
-// ── Types ──────────────────────────────────────────────────────────────────
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileNode {
@@ -28,8 +20,6 @@ pub struct FileChange {
     pub new_content: String,
     pub timestamp: String,
 }
-
-// ── Service ────────────────────────────────────────────────────────────────
 
 pub struct FileSystemService {
     workspace_path: Option<PathBuf>,
@@ -57,7 +47,8 @@ impl FileSystemService {
         self.workspace_path.clone()
     }
 
-    /// Reads AGENTS.md (or .agora/AGENTS.md, or AGENT.md) from the workspace root.
+    /// Reads AGENTS.md (or .agora/AGENTS.md, or AGENT.md) from the workspace
+    /// root if present. Returns `None` when no such file exists.
     pub fn read_agents_md(&self) -> Option<String> {
         let workspace = self.workspace_path.as_ref()?;
         for name in [
@@ -119,6 +110,7 @@ impl FileSystemService {
             let metadata = entry.metadata()?;
             let name = entry.file_name().to_string_lossy().to_string();
 
+            // Skip common noise folders on the top-level listing as well.
             if should_skip(&name) {
                 continue;
             }
@@ -149,7 +141,9 @@ impl FileSystemService {
         Ok(entries)
     }
 
-    /// Top-level workspace entries.
+    /// Returns the workspace top-level entries with directories already sorted.
+    /// Children are NOT populated; the frontend lazily expands by calling
+    /// `list_directory` again. This keeps initial load instant on huge repos.
     pub fn list_workspace_tree(&self) -> anyhow::Result<Vec<FileNode>> {
         self.list_directory(None)
     }
@@ -177,12 +171,8 @@ impl FileSystemService {
         Ok(())
     }
 
-    pub fn edit_file(
-        &mut self,
-        relative_path: &str,
-        old_str: &str,
-        new_str: &str,
-    ) -> anyhow::Result<()> {
+    /// Applies a simple string-based edit and records it as a change.
+    pub fn edit_file(&mut self, relative_path: &str, old_str: &str, new_str: &str) -> anyhow::Result<()> {
         let path = self.resolve_path(relative_path);
         let original = fs::read_to_string(&path)?;
 
@@ -219,6 +209,7 @@ impl FileSystemService {
         if let Some(change) = change {
             match &change.original_content {
                 Some(original) => {
+                    // Restore file contents without recording a new change.
                     let path = self.resolve_path(&change.path);
                     if let Some(parent) = path.parent() {
                         fs::create_dir_all(parent)?;
@@ -246,13 +237,6 @@ fn normalize_relative(path: &str) -> String {
 fn should_skip(name: &str) -> bool {
     matches!(
         name,
-        "node_modules"
-            | ".git"
-            | "target"
-            | "dist"
-            | "build"
-            | ".next"
-            | ".cache"
-            | ".DS_Store"
+        "node_modules" | ".git" | "target" | "dist" | "build" | ".next" | ".cache" | ".DS_Store"
     )
 }

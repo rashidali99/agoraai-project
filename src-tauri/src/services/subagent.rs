@@ -1,21 +1,17 @@
-//! Sub-agent tool loops.
-//!
-//! Sub-agents run their own focused tool loop and return a summary to the
-//! parent agent. Two types:
-//! - "explore": read-only (read_file, list_directory, search tools)
-//! - "general": full access (including write_file, edit_file, run_command)
+use serde::{Deserialize, Serialize};
 
 use crate::services::ai_service::{AiService, ChatMessage};
 use crate::services::tools::{get_system_prompt_for_subagent, get_tools_for_subagent};
-use serde::{Deserialize, Serialize};
 
-/// Events emitted while a subagent is running.
+/// Events emitted while a subagent is running. The main `send_message` handler
+/// forwards these to the frontend prefixed with the parent tool-call id so the
+/// UI can group them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SubagentActivity {
-    /// Incremental text from the subagent's streaming reply.
+    /// Incremental text token from the subagent's own streaming reply.
     TextDelta { text: String },
-    /// Subagent called a tool.
+    /// Subagent decided to call a tool.
     ToolCall {
         tool_call_id: String,
         name: String,
@@ -30,14 +26,19 @@ pub enum SubagentActivity {
     },
 }
 
+/// Max tool-loop iterations for a subagent. Keeps runaway loops contained.
 const MAX_SUBAGENT_ITERATIONS: usize = 8;
 
 /// Run a subagent to completion and return its final summary text.
+///
+/// `execute_tool` is a closure that knows how to run a tool by name against
+/// the host `AppState`. We pass it in to avoid circular imports and to let the
+/// caller control which tools are actually reachable.
 pub async fn run_subagent<F, Fut, A>(
     ai_service: &AiService,
     subagent_type: &str,
     task: &str,
-    provider: &crate::services::ai_service::ProviderConfig,
+    api_key: &str,
     mut execute_tool: F,
     mut on_activity: A,
 ) -> anyhow::Result<String>
@@ -70,20 +71,24 @@ where
         iterations += 1;
 
         let (content, tool_calls, assistant_tool_calls) = {
+            // Stream text deltas back out as SubagentActivity::TextDelta.
             let mut on_delta = |chunk: String| {
                 on_activity(SubagentActivity::TextDelta { text: chunk });
             };
             ai_service
-                .chat_with_tools(messages.clone(), tools.clone(), provider, &mut on_delta)
+                .chat_with_tools(
+                    messages.clone(),
+                    tools.clone(),
+                    api_key,
+                    &mut on_delta,
+                )
                 .await?
         };
 
+        // Record the assistant turn in the local message history so the next
+        // call carries tool_calls + eventual tool_result pairs.
         messages.push(ChatMessage::assistant_with_tools(
-            if content.is_empty() {
-                None
-            } else {
-                Some(content.clone())
-            },
+            if content.is_empty() { None } else { Some(content.clone()) },
             assistant_tool_calls,
         ));
 

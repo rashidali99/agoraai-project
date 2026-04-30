@@ -1,4 +1,3 @@
-'use client';
 
 import React from 'react';
 import { FilePlus, FileEdit, FileX, ChevronDown, ChevronRight } from 'lucide-react';

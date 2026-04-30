@@ -31,6 +31,10 @@ export interface ToolCall {
   type: ToolCallType;
   status: ToolCallStatus;
   target: string; // file path or command
+  /** Human-readable name for display (e.g. 'ReadFile', 'WriteFile') */
+  name?: string;
+  /** Short description of the tool call input for display */
+  input?: string;
   diff?: ToolCallDiff;
   output?: string;
   duration?: number;
@@ -264,6 +268,8 @@ export interface SupportedProvider {
   docsUrl: string;
 }
 
+export type ProviderType = 'openai' | 'claude' | 'gemini' | 'custom';
+
 export interface Provider {
   id: string;
   name: string;
@@ -272,6 +278,10 @@ export interface Provider {
   model: string;
   isEnabled: boolean;
   isActive: boolean;
+  /** @deprecated use isEnabled */
+  enabled?: boolean;
+  type: ProviderType;
+  endpoint?: string;
   supportedProviderId?: string; // links to SupportedProvider
 }
 
@@ -290,6 +300,8 @@ export interface MCPServer {
   id: string;
   name: string;
   transport: 'stdio' | 'sse';
+  /** @deprecated use transport */
+  transportType?: 'stdio' | 'sse';
   status: 'connected' | 'disconnected' | 'error';
   tools: MCPTool[];
   configPath: string;

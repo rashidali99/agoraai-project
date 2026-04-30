@@ -1,12 +1,9 @@
-//! Project diagnostics.
-//!
-//! Runs diagnostic tools (cargo check, tsc) on the workspace and produces
-//! structured diagnostics the UI can display.
-
-use crate::services::terminal::run_shell_command;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use crate::services::terminal::run_shell_command;
+
+/// Severity of a diagnostic, mirroring LSP's numbering.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -18,12 +15,17 @@ pub enum Severity {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Diagnostic {
+    /// Workspace-relative path (forward slashes).
     pub path: String,
+    /// 1-based line number.
     pub line: u32,
+    /// 1-based column number.
     pub column: u32,
     pub severity: Severity,
+    /// Short error code, e.g. `E0382`, `TS2345`, or tool name if none.
     pub code: String,
     pub message: String,
+    /// Tool that produced the diagnostic (e.g. "cargo", "tsc", "eslint").
     pub source: String,
 }
 
@@ -38,6 +40,7 @@ pub struct DiagnosticsReport {
 pub struct ToolRun {
     pub tool: String,
     pub ok: bool,
+    /// Empty on success; short human summary on failure (e.g. "not installed").
     pub note: String,
     pub duration_ms: u64,
 }
@@ -53,11 +56,14 @@ fn detect_project_kinds(workspace: &Path) -> Vec<ProjectKind> {
     if workspace.join("Cargo.toml").is_file() {
         kinds.push(ProjectKind::Rust);
     }
+    // TS if tsconfig.json is present; JS-only projects are skipped for now.
     if workspace.join("tsconfig.json").is_file()
         || workspace.join("tsconfig.base.json").is_file()
     {
         kinds.push(ProjectKind::TypeScript);
     }
+    // Tauri projects often have tsconfig under `src/` but a Cargo.toml under `src-tauri/`.
+    // Check common subdirs too.
     if workspace.join("src-tauri").join("Cargo.toml").is_file()
         && !kinds.contains(&ProjectKind::Rust)
     {
@@ -66,6 +72,8 @@ fn detect_project_kinds(workspace: &Path) -> Vec<ProjectKind> {
     kinds
 }
 
+/// Run all applicable diagnostic tools for the workspace. Returns even if some
+/// tools are unavailable; missing tools appear in `tools_run` with ok=false.
 pub async fn run_workspace_diagnostics(workspace: &Path) -> DiagnosticsReport {
     let kinds = detect_project_kinds(workspace);
     let mut diagnostics = Vec::new();
@@ -112,9 +120,10 @@ enum ToolOutcome {
     Skipped(String),
 }
 
-// ── Rust / cargo ───────────────────────────────────────────────────────────
+// ---------- Rust / cargo ----------
 
 async fn run_cargo_check(workspace: &Path) -> ToolOutcome {
+    // Resolve Rust project root: either the workspace itself or ./src-tauri/.
     let rust_root = if workspace.join("Cargo.toml").is_file() {
         workspace.to_path_buf()
     } else if workspace.join("src-tauri").join("Cargo.toml").is_file() {
@@ -180,6 +189,7 @@ fn parse_cargo_json(stdout: &str, workspace: &Path, rust_root: &Path) -> ToolOut
             None => continue,
         };
 
+        // Prefer the primary span; fall back to the first span we find.
         let primary = spans
             .iter()
             .find(|s| s.get("is_primary").and_then(|p| p.as_bool()).unwrap_or(false))
@@ -214,10 +224,15 @@ fn parse_cargo_json(stdout: &str, workspace: &Path, rust_root: &Path) -> ToolOut
     ToolOutcome::Ok(out)
 }
 
-// ── TypeScript / tsc ───────────────────────────────────────────────────────
+// ---------- TypeScript / tsc ----------
 
 async fn run_tsc(workspace: &Path) -> ToolOutcome {
-    let cmd = "npx --no-install tsc --noEmit --pretty false";
+    let cmd = if cfg!(target_os = "windows") {
+        "npx --no-install tsc --noEmit --pretty false"
+    } else {
+        "npx --no-install tsc --noEmit --pretty false"
+    };
+
     let res = match run_shell_command(cmd, Some(&workspace.to_path_buf()), 120).await {
         Ok(r) => r,
         Err(e) => return ToolOutcome::Skipped(format!("failed to run tsc: {}", e)),
@@ -227,6 +242,8 @@ async fn run_tsc(workspace: &Path) -> ToolOutcome {
         return ToolOutcome::Skipped("tsc timed out (120s)".to_string());
     }
 
+    // If tsc isn't installed, npx --no-install exits with an error before we
+    // get any real output. Detect that.
     let combined = if res.stdout.is_empty() {
         res.stderr.clone()
     } else {
@@ -239,6 +256,8 @@ async fn run_tsc(workspace: &Path) -> ToolOutcome {
     ToolOutcome::Ok(parse_tsc(&combined, workspace))
 }
 
+/// Parse lines of the form:
+/// `src/foo.ts(12,5): error TS2304: Cannot find name 'bar'.`
 fn parse_tsc(output: &str, workspace: &Path) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for line in output.lines() {
@@ -247,6 +266,7 @@ fn parse_tsc(output: &str, workspace: &Path) -> Vec<Diagnostic> {
             continue;
         }
 
+        // file(L,C): error TSxxxx: message
         let Some(paren_open) = trimmed.find('(') else { continue };
         let Some(paren_close) = trimmed[paren_open..].find(')') else { continue };
         let paren_close = paren_open + paren_close;
@@ -271,6 +291,7 @@ fn parse_tsc(output: &str, workspace: &Path) -> Vec<Diagnostic> {
             _ => continue,
         };
 
+        // Expect "TS#### : message"
         let (code, message) = match after_sev.split_once(':') {
             Some((c, m)) => (c.trim().to_string(), m.trim().to_string()),
             None => ("tsc".to_string(), after_sev.trim().to_string()),
@@ -289,8 +310,10 @@ fn parse_tsc(output: &str, workspace: &Path) -> Vec<Diagnostic> {
     out
 }
 
-// ── helpers ────────────────────────────────────────────────────────────────
+// ---------- helpers ----------
 
+/// Normalize a file path from a tool into a workspace-relative forward-slash
+/// path so the frontend can match it to the file tree.
 fn resolve_relative(tool_root: &Path, raw: &str, workspace: &Path) -> String {
     let raw_path = PathBuf::from(raw);
     let absolute = if raw_path.is_absolute() {

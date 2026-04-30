@@ -1,15 +1,12 @@
-//! Main SQLite database for sessions + messages.
-//!
-//! Separate from the index DB (which lives in `services/indexer.rs`).
-
 use anyhow::Result;
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-// ── Types ──────────────────────────────────────────────────────────────────
-
+/// A chat session, scoped to a workspace + mode. All messages for a session
+/// live in the `messages` table and are replayed on each request so OpenAI
+/// sees the full conversation context.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
@@ -21,24 +18,28 @@ pub struct Session {
     pub message_count: i64,
 }
 
+/// A stored message row. Each row corresponds to one OpenAI-API message so
+/// we can faithfully replay the conversation (including tool calls / results).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredMessage {
     pub id: String,
     pub session_id: String,
     pub order_index: i64,
-    pub role: String, // "user" | "assistant" | "tool"
+    pub role: String, // 'user' | 'assistant' | 'tool'
     pub content: Option<String>,
-    /// For `assistant` rows: JSON array of `{id, type, function: {name, arguments}}`.
+    /// For `assistant` rows: JSON array of `{ id, type, function: {name, arguments} }`.
     pub tool_calls: Option<String>,
     /// For `tool` rows: the id of the assistant tool_call being answered.
     pub tool_call_id: Option<String>,
     pub is_error: bool,
-    /// For `user` rows: JSON array of attached file paths.
+    /// For `user` rows: JSON array of attached file paths (for UI display).
     pub attached_files: Option<String>,
     pub created_at: String,
 }
 
-// ── Schema ─────────────────────────────────────────────────────────────────
+pub struct Database {
+    conn: Connection,
+}
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS sessions (
@@ -68,18 +69,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, order_index);
-
-CREATE TABLE IF NOT EXISTS settings (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
 "#;
-
-// ── Database ───────────────────────────────────────────────────────────────
-
-pub struct Database {
-    conn: Connection,
-}
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
@@ -90,7 +80,7 @@ impl Database {
         Ok(Self { conn })
     }
 
-    // ── Sessions ───────────────────────────────────────────────────────────
+    // ---------- Sessions ----------
 
     pub fn create_session(
         &self,
@@ -100,11 +90,13 @@ impl Database {
     ) -> Result<Session> {
         let now = Utc::now().to_rfc3339();
         let id = uuid::Uuid::new_v4().to_string();
+
         self.conn.execute(
             "INSERT INTO sessions (id, workspace_path, mode, title, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
             params![id, workspace_path, mode, title, now],
         )?;
+
         Ok(Session {
             id,
             workspace_path: workspace_path.to_string(),
@@ -124,6 +116,7 @@ impl Database {
              WHERE s.workspace_path = ?1
              ORDER BY s.updated_at DESC",
         )?;
+
         let rows = stmt.query_map(params![workspace_path], |row| {
             Ok(Session {
                 id: row.get(0)?,
@@ -135,6 +128,7 @@ impl Database {
                 message_count: row.get(6)?,
             })
         })?;
+
         let mut out = Vec::new();
         for s in rows {
             out.push(s?);
@@ -163,6 +157,7 @@ impl Database {
                 },
             )
             .optional()?;
+
         Ok(session)
     }
 
@@ -176,6 +171,7 @@ impl Database {
     }
 
     pub fn delete_session(&self, id: &str) -> Result<()> {
+        // messages cascade-delete via foreign key.
         self.conn.execute("DELETE FROM messages WHERE session_id = ?1", params![id])?;
         self.conn.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
         Ok(())
@@ -190,7 +186,7 @@ impl Database {
         Ok(())
     }
 
-    // ── Messages ───────────────────────────────────────────────────────────
+    // ---------- Messages ----------
 
     pub fn get_messages(&self, session_id: &str) -> Result<Vec<StoredMessage>> {
         let mut stmt = self.conn.prepare(
@@ -200,6 +196,7 @@ impl Database {
              WHERE session_id = ?1
              ORDER BY order_index ASC",
         )?;
+
         let rows = stmt.query_map(params![session_id], |row| {
             Ok(StoredMessage {
                 id: row.get(0)?,
@@ -214,6 +211,7 @@ impl Database {
                 created_at: row.get(9)?,
             })
         })?;
+
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -267,6 +265,7 @@ impl Database {
         let attached_json = attached_files
             .filter(|files| !files.is_empty())
             .map(|files| serde_json::to_string(files).unwrap_or_else(|_| "[]".to_string()));
+
         let msg = StoredMessage {
             id: uuid::Uuid::new_v4().to_string(),
             session_id: session_id.to_string(),
@@ -328,48 +327,5 @@ impl Database {
         };
         self.insert_message(&msg)?;
         Ok(msg)
-    }
-
-    /// Delete all messages in a session (e.g. for abort/cleanup).
-    pub fn delete_session_messages(&self, session_id: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM messages WHERE session_id = ?1",
-            params![session_id],
-        )?;
-        Ok(())
-    }
-
-    // ── Settings persistence ───────────────────────────────────────────────
-
-    pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
-        let value = self
-            .conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                params![key],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?;
-        Ok(value)
-    }
-
-    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
-            params![key, value],
-        )?;
-        Ok(())
-    }
-
-    pub fn get_all_settings(&self) -> Result<Vec<(String, String)>> {
-        let mut stmt = self.conn.prepare("SELECT key, value FROM settings")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
     }
 }

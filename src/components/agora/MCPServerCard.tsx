@@ -1,4 +1,3 @@
-"use client";
 
 import React, { useState } from "react";
 import { ChevronDown, ChevronRight, Wifi, WifiOff } from "lucide-react";
@@ -41,7 +40,7 @@ export function MCPServerCard({ server, onUpdate }: MCPServerCardProps) {
           variant="secondary"
           className="text-[10px] px-1.5 py-0 h-4 bg-muted text-muted-foreground ml-1"
         >
-          {server.transportType}
+          {server.transport}
         </Badge>
         <Badge
           variant="secondary"
@@ -67,10 +66,10 @@ export function MCPServerCard({ server, onUpdate }: MCPServerCardProps) {
             >
               <div className="flex items-center gap-2">
                 <Switch
-                  checked={tool.enabled}
+                  checked={tool.isEnabled}
                   onCheckedChange={(checked) => {
                     const updatedTools = server.tools.map((t) =>
-                      t.name === tool.name ? { ...t, enabled: checked } : t
+                      t.name === tool.name ? { ...t, isEnabled: checked } : t
                     );
                     onUpdate(server.id, { tools: updatedTools });
                   }}

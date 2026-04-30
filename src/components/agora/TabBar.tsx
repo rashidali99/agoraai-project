@@ -1,4 +1,3 @@
-"use client";
 
 import React from "react";
 import { X, MessageSquare, FilePen } from "lucide-react";

@@ -1,7 +1,6 @@
-//! Filesystem watcher using `notify-debouncer-full`.
-//!
-//! Watches the workspace for changes and pushes events onto a channel.
-//! The consumer drains the channel and re-indexes affected files.
+//! Thin wrapper around `notify-debouncer-full` that pushes workspace file
+//! changes onto a channel. The lib.rs setup task drains the channel and
+//! calls back into `Indexer::index_single_file` / `remove_file`.
 
 use anyhow::Result;
 use notify::{RecursiveMode, Watcher};
@@ -12,7 +11,9 @@ use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub enum WorkspaceChange {
+    /// File was created or modified.
     Upsert(PathBuf),
+    /// File was removed.
     Remove(PathBuf),
 }
 
@@ -35,6 +36,7 @@ impl WorkspaceWatcher {
                 };
                 for ev in events {
                     for path in ev.paths.iter() {
+                        // Ignore noise paths up-front.
                         if should_ignore(path) {
                             continue;
                         }

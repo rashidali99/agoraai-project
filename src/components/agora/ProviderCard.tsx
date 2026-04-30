@@ -1,4 +1,3 @@
-"use client";
 
 import React, { useState } from "react";
 import { ChevronDown, ChevronRight, Eye, EyeOff } from "lucide-react";
@@ -40,7 +39,7 @@ export function ProviderCard({ provider, onUpdate }: ProviderCardProps) {
     <div
       className={cn(
         "rounded-lg border border-border overflow-hidden transition-colors",
-        provider.enabled ? "bg-card" : "bg-muted/20 opacity-60"
+        provider.isEnabled ? "bg-card" : "bg-muted/20 opacity-60"
       )}
     >
       <button
@@ -52,7 +51,7 @@ export function ProviderCard({ provider, onUpdate }: ProviderCardProps) {
         ) : (
           <ChevronRight className="h-4 w-4 text-zinc-500" />
         )}
-        <span className={cn("font-semibold text-sm", providerColors[provider.type])}>
+        <span className={cn("font-semibold text-sm", providerColors[provider.type || 'custom'])}>
           {provider.name}
         </span>
         <Badge
@@ -63,9 +62,9 @@ export function ProviderCard({ provider, onUpdate }: ProviderCardProps) {
         </Badge>
         <div className="ml-auto">
           <Switch
-            checked={provider.enabled}
+            checked={provider.isEnabled}
             onCheckedChange={(checked) =>
-              onUpdate(provider.id, { enabled: checked })
+              onUpdate(provider.id, { isEnabled: checked })
             }
             onClick={(e) => e.stopPropagation()}
             className="data-[state=checked]:bg-primary"
@@ -119,7 +118,7 @@ export function ProviderCard({ provider, onUpdate }: ProviderCardProps) {
                   }
                   className="w-full h-8 text-xs bg-[#0d0d14] border border-border rounded-md px-2 text-foreground"
                 >
-                  {providerModels[provider.type].map((model) => (
+                  {providerModels[(provider.type || 'custom') as ProviderType].map((model) => (
                     <option key={model} value={model}>
                       {model}
                     </option>
@@ -136,9 +135,9 @@ export function ProviderCard({ provider, onUpdate }: ProviderCardProps) {
                 </label>
                 <Input
                   type="text"
-                  value={provider.endpoint || ""}
+                  value={provider.endpoint || provider.baseUrl || ""}
                   onChange={(e) =>
-                    onUpdate(provider.id, { endpoint: e.target.value })
+                    onUpdate(provider.id, { baseUrl: e.target.value })
                   }
                   placeholder="https://api.example.com/v1"
                   className="h-8 text-xs bg-[#0d0d14] border-border font-mono"

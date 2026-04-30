@@ -1,9 +1,20 @@
-//! Workspace indexer — BM25 + embedding search.
+//! Workspace indexer.
 //!
-//! Walks the workspace, chunks text/code files into ~40-line blocks, and
-//! stores them in a separate SQLite database. Supports:
-//! - Fast BM25 keyword search via FTS5
-//! - Semantic search via cosine similarity on stored embeddings
+//! Walks the currently-open workspace, chunks text/code files into roughly
+//! 40-line blocks, and writes them to a SQLite database living next to the
+//! session DB. The chunks table is mirrored into an FTS5 virtual table for
+//! fast BM25 keyword search, and each chunk carries an optional embedding
+//! BLOB (float32 array) for semantic search.
+//!
+//! The indexer is designed to be progressive:
+//! - `index_workspace` runs the walker+chunker+FTS write synchronously in a
+//!   background thread. It is safe to call on startup.
+//! - `embed_pending` asks the OpenAI embedding endpoint for chunks that don't
+//!   yet have an embedding, in batches.
+//! - `search_keyword` / `search_semantic` are read-only and cheap.
+//!
+//! The watcher lives in `watcher.rs` (separate module) and triggers
+//! `reindex_file` on fs changes.
 
 use anyhow::Result;
 use ignore::WalkBuilder;
@@ -12,17 +23,22 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+/// Maximum number of lines per chunk. Tuned so a single chunk is usually
+/// well under the embedding model's 8K token limit.
 const CHUNK_LINES: usize = 40;
+
+/// Max bytes we'll read from a single file. Skips huge generated files,
+/// minified JS, etc.
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 
+/// File extensions we're willing to index. Kept conservative so we don't
+/// waste embedding budget on binaries or lockfiles.
 const INDEXABLE_EXTS: &[&str] = &[
     "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "java", "kt",
     "c", "h", "cpp", "hpp", "cs", "rb", "php", "swift", "scala", "sh",
     "md", "mdx", "txt", "toml", "yaml", "yml", "json", "html", "css",
     "scss", "less", "vue", "svelte",
 ];
-
-// ── Types ──────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexStats {
@@ -35,7 +51,7 @@ pub struct IndexStats {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexProgress {
     pub workspace_path: String,
-    pub phase: String,
+    pub phase: String, // "walking" | "chunking" | "embedding" | "done" | "error"
     pub files_seen: usize,
     pub files_indexed: usize,
     pub chunks_written: usize,
@@ -53,18 +69,20 @@ pub struct SearchHit {
     pub score: f32,
 }
 
-// ── Indexer ────────────────────────────────────────────────────────────────
-
 pub struct Indexer {
     conn: Arc<Mutex<Connection>>,
     workspace: Option<PathBuf>,
 }
 
 impl Indexer {
+    /// Open (or create) the index database. Separate file from the main
+    /// session DB so it can be blown away and rebuilt without affecting
+    /// chat history.
     pub fn open(db_dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(db_dir).ok();
         let path = db_dir.join("agora_index.db");
         let conn = Connection::open(path)?;
+        // Perf pragmas — this DB is write-heavy during indexing.
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
@@ -86,6 +104,9 @@ impl Indexer {
         self.workspace.as_deref()
     }
 
+    /// Full walk-and-index pass. Emits progress via `on_progress`. Idempotent:
+    /// skips files whose mtime+size match the stored row, deletes chunks for
+    /// files that no longer exist.
     pub fn index_workspace(
         &self,
         on_progress: impl Fn(IndexProgress) + Send + 'static,
@@ -107,6 +128,7 @@ impl Indexer {
             message: None,
         });
 
+        // 1. Walk the workspace, collecting eligible files.
         let files = collect_indexable_files(&workspace);
         let total_files = files.len();
 
@@ -121,6 +143,7 @@ impl Indexer {
             message: None,
         });
 
+        // Snapshot of paths we saw so we can delete stale rows.
         let mut seen_paths: Vec<String> = Vec::with_capacity(files.len());
         let mut indexed_files = 0usize;
         let mut chunks_written = 0usize;
@@ -138,10 +161,15 @@ impl Indexer {
                     chunks_written += n;
                     indexed_files += 1;
                 }
-                Ok(None) => {}
-                Err(_) => {}
+                Ok(None) => {
+                    // unchanged — skipped
+                }
+                Err(_err) => {
+                    // Best-effort: skip unreadable files silently.
+                }
             }
 
+            // Emit progress every ~25 files so the UI feels alive.
             if idx % 25 == 0 {
                 on_progress(IndexProgress {
                     workspace_path: workspace_str.clone(),
@@ -156,11 +184,12 @@ impl Indexer {
             }
         }
 
+        // 2. Delete rows for files that have disappeared.
         self.prune_removed_files(&seen_paths)?;
 
         let stats = self.stats()?;
         on_progress(IndexProgress {
-            workspace_path: workspace_str,
+            workspace_path: workspace_str.clone(),
             phase: "done".to_string(),
             files_seen: total_files,
             files_indexed: indexed_files,
@@ -175,6 +204,8 @@ impl Indexer {
         Ok(stats)
     }
 
+    /// Index a single file (relative to workspace). Returns `Some(chunks)` if
+    /// the file was re-chunked, or `None` if nothing changed since last time.
     pub fn index_single_file(&self, workspace: &Path, rel_path: &str) -> Result<Option<usize>> {
         let abs = workspace.join(rel_path);
         let meta = std::fs::metadata(&abs)?;
@@ -190,6 +221,7 @@ impl Indexer {
 
         let conn = self.conn.lock().unwrap();
 
+        // Skip if we've already indexed this exact version.
         let existing: Option<(i64, i64)> = conn
             .query_row(
                 "SELECT mtime_ms, size_bytes FROM files WHERE path = ?1",
@@ -206,6 +238,7 @@ impl Indexer {
         let content = match std::fs::read_to_string(&abs) {
             Ok(c) => c,
             Err(_) => {
+                // Likely binary. Skip and record the file so we don't retry.
                 conn.execute(
                     "INSERT OR REPLACE INTO files(path, mtime_ms, size_bytes, indexed_at)
                      VALUES (?1, ?2, ?3, datetime('now'))",
@@ -215,6 +248,7 @@ impl Indexer {
             }
         };
 
+        // Drop previous chunks for this file (FTS + main + embeddings cascade).
         conn.execute("DELETE FROM chunks WHERE path = ?1", params![rel_path])?;
         conn.execute("DELETE FROM chunks_fts WHERE path = ?1", params![rel_path])?;
 
@@ -250,6 +284,7 @@ impl Indexer {
         Ok(Some(n))
     }
 
+    /// Remove files+chunks that are no longer present in the walk.
     fn prune_removed_files(&self, seen: &[String]) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT path FROM files")?;
@@ -259,12 +294,16 @@ impl Indexer {
             .collect();
         drop(stmt);
 
-        let seen_set: std::collections::HashSet<&str> = seen.iter().map(|s| s.as_str()).collect();
+        let seen_set: std::collections::HashSet<&str> =
+            seen.iter().map(|s| s.as_str()).collect();
         for path in stored {
             if !seen_set.contains(path.as_str()) {
                 conn.execute("DELETE FROM files WHERE path = ?1", params![path])?;
                 conn.execute("DELETE FROM chunks WHERE path = ?1", params![path])?;
-                conn.execute("DELETE FROM chunks_fts WHERE path = ?1", params![path])?;
+                conn.execute(
+                    "DELETE FROM chunks_fts WHERE path = ?1",
+                    params![path],
+                )?;
             }
         }
         Ok(())
@@ -303,6 +342,8 @@ impl Indexer {
         })
     }
 
+    /// BM25 keyword search. `query` is passed directly as an FTS MATCH string
+    /// so callers can use `"foo OR bar"` etc.
     pub fn search_keyword(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         let conn = self.conn.lock().unwrap();
         let sanitized = sanitize_fts_query(query);
@@ -324,10 +365,12 @@ impl Indexer {
                 start_line: row.get::<_, i64>(1)? as usize,
                 end_line: row.get::<_, i64>(2)? as usize,
                 snippet: row.get(3)?,
+                // bm25 is a negative-log score (lower=better); flip for UX.
                 score: -row.get::<_, f64>(4)? as f32,
             })
         })?;
         let mut hits: Vec<SearchHit> = rows.filter_map(|r| r.ok()).collect();
+        // Truncate huge snippets for the agent's context window.
         for h in &mut hits {
             if h.snippet.len() > 1200 {
                 h.snippet.truncate(1200);
@@ -337,8 +380,9 @@ impl Indexer {
         Ok(hits)
     }
 
-    // ── Embedding support ──────────────────────────────────────────────────
+    // ---------- Embedding support ----------
 
+    /// Return up to `limit` chunks that don't yet have an embedding.
     pub fn pending_embedding_batch(
         &self,
         limit: usize,
@@ -374,6 +418,8 @@ impl Indexer {
         Ok(())
     }
 
+    /// Cosine similarity against every chunk with an embedding. For repos with
+    /// <50k chunks this is fast enough (<100ms) without needing a vector DB.
     pub fn search_semantic(
         &self,
         query_embedding: &[f32],
@@ -411,11 +457,7 @@ impl Indexer {
                 })
             })
             .collect();
-        scored.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        scored.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
         scored.truncate(limit);
         for h in &mut scored {
             if h.snippet.len() > 1200 {
@@ -426,6 +468,7 @@ impl Indexer {
         Ok(scored)
     }
 
+    /// Wipe all rows. Useful after switching workspaces.
     pub fn clear(&self) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM files", [])?;
@@ -435,7 +478,7 @@ impl Indexer {
     }
 }
 
-// ── Schema ─────────────────────────────────────────────────────────────────
+// ---------- Schema ----------
 
 fn init_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -469,7 +512,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// ── Walking & chunking ─────────────────────────────────────────────────────
+// ---------- Walking & chunking ----------
 
 fn collect_indexable_files(workspace: &Path) -> Vec<PathBuf> {
     let walker = WalkBuilder::new(workspace)
@@ -487,6 +530,7 @@ fn collect_indexable_files(workspace: &Path) -> Vec<PathBuf> {
         if !path.is_file() {
             continue;
         }
+        // Skip common noise even if .gitignore doesn't catch it.
         if path.components().any(|c| {
             matches!(
                 c.as_os_str().to_str(),
@@ -511,6 +555,8 @@ fn collect_indexable_files(workspace: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Split `text` into (start_line, end_line, content) chunks of up to
+/// `CHUNK_LINES` lines each. Line numbers are 1-indexed inclusive.
 fn chunk_text(text: &str) -> Vec<(usize, usize, String)> {
     let lines: Vec<&str> = text.lines().collect();
     if lines.is_empty() {
@@ -521,6 +567,7 @@ fn chunk_text(text: &str) -> Vec<(usize, usize, String)> {
     while i < lines.len() {
         let end = std::cmp::min(i + CHUNK_LINES, lines.len());
         let content = lines[i..end].join("\n");
+        // Skip empty chunks (all blank lines).
         if !content.trim().is_empty() {
             chunks.push((i + 1, end, content));
         }
@@ -530,9 +577,12 @@ fn chunk_text(text: &str) -> Vec<(usize, usize, String)> {
 }
 
 fn estimate_tokens(s: &str) -> usize {
+    // ~4 chars/token for English-ish text.
     (s.len() / 4).max(1)
 }
 
+/// FTS5 chokes on bare special chars. Tokenize roughly, strip quotes, and
+/// join with AND. Empty on empty input.
 fn sanitize_fts_query(q: &str) -> String {
     let clean: String = q
         .chars()
@@ -546,7 +596,7 @@ fn sanitize_fts_query(q: &str) -> String {
     parts.join(" AND ")
 }
 
-// ── Embedding math ─────────────────────────────────────────────────────────
+// ---------- Embedding math ----------
 
 fn l2_norm(v: &[f32]) -> f32 {
     let s: f32 = v.iter().map(|x| x * x).sum();

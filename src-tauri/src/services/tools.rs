@@ -1,13 +1,5 @@
-//! Tool definitions + system prompts for the AI agent.
-//!
-//! Tools are defined in OpenAI function-calling format. The `get_tools_for_mode`
-//! function returns the appropriate tool set based on the agent mode (plan vs build).
-//! System prompts instruct the model how to use each tool.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-// ── Types ──────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolDefinition {
@@ -23,10 +15,8 @@ pub struct ToolCall {
     pub arguments: Value,
 }
 
-// ── Tool definitions ───────────────────────────────────────────────────────
-
-fn read_file_tool() -> ToolDefinition {
-    ToolDefinition {
+pub fn get_tools_for_mode(mode: &str) -> Vec<ToolDefinition> {
+    let read_file = ToolDefinition {
         name: "read_file".to_string(),
         description: "Read the contents of a file. Use this to examine code, configs, or documentation.".to_string(),
         parameters: serde_json::json!({
@@ -39,11 +29,9 @@ fn read_file_tool() -> ToolDefinition {
             },
             "required": ["path"]
         }),
-    }
-}
+    };
 
-fn list_directory_tool() -> ToolDefinition {
-    ToolDefinition {
+    let list_directory = ToolDefinition {
         name: "list_directory".to_string(),
         description: "List files and directories at a path. Use this to explore the project structure.".to_string(),
         parameters: serde_json::json!({
@@ -56,11 +44,9 @@ fn list_directory_tool() -> ToolDefinition {
             },
             "required": []
         }),
-    }
-}
+    };
 
-fn write_file_tool() -> ToolDefinition {
-    ToolDefinition {
+    let write_file = ToolDefinition {
         name: "write_file".to_string(),
         description: "Create a new file or overwrite an existing file with the given content. Prefer edit_file when making targeted changes to large files.".to_string(),
         parameters: serde_json::json!({
@@ -77,11 +63,9 @@ fn write_file_tool() -> ToolDefinition {
             },
             "required": ["path", "content"]
         }),
-    }
-}
+    };
 
-fn edit_file_tool() -> ToolDefinition {
-    ToolDefinition {
+    let edit_file = ToolDefinition {
         name: "edit_file".to_string(),
         description: "Replace the first occurrence of old_str with new_str inside an existing file. old_str must match exactly (including whitespace). Use this for precise edits instead of rewriting whole files.".to_string(),
         parameters: serde_json::json!({
@@ -102,11 +86,9 @@ fn edit_file_tool() -> ToolDefinition {
             },
             "required": ["path", "old_str", "new_str"]
         }),
-    }
-}
+    };
 
-fn run_command_tool() -> ToolDefinition {
-    ToolDefinition {
+    let run_command = ToolDefinition {
         name: "run_command".to_string(),
         description: "Run a terminal command in the workspace. Use for building, testing, git, etc.".to_string(),
         parameters: serde_json::json!({
@@ -119,11 +101,9 @@ fn run_command_tool() -> ToolDefinition {
             },
             "required": ["command"]
         }),
-    }
-}
+    };
 
-fn search_workspace_tool() -> ToolDefinition {
-    ToolDefinition {
+    let search_workspace = ToolDefinition {
         name: "search_workspace".to_string(),
         description:
             "Fast keyword search across the entire indexed workspace. Returns ranked code \
@@ -148,11 +128,9 @@ fn search_workspace_tool() -> ToolDefinition {
             },
             "required": ["query"]
         }),
-    }
-}
+    };
 
-fn semantic_search_tool() -> ToolDefinition {
-    ToolDefinition {
+    let semantic_search = ToolDefinition {
         name: "semantic_search".to_string(),
         description:
             "Semantic (meaning-based) search across the workspace using OpenAI embeddings. \
@@ -176,11 +154,9 @@ fn semantic_search_tool() -> ToolDefinition {
             },
             "required": ["query"]
         }),
-    }
-}
+    };
 
-fn spawn_subagent_tool() -> ToolDefinition {
-    ToolDefinition {
+    let spawn_subagent = ToolDefinition {
         name: "spawn_subagent".to_string(),
         description:
             "Delegate a self-contained task to a focused subagent. The subagent runs its own tool \
@@ -215,58 +191,27 @@ fn spawn_subagent_tool() -> ToolDefinition {
             },
             "required": ["type", "task"]
         }),
-    }
-}
+    };
 
-fn web_search_tool() -> ToolDefinition {
-    ToolDefinition {
-        name: "web_search".to_string(),
-        description:
-            "Search the web for information. Use this when you need to look up documentation, \
-             find solutions to errors, or research APIs/libraries that aren't in the workspace. \
-             Returns a list of search results with titles, URLs, and snippets."
-                .to_string(),
-        parameters: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Search query"
-                }
-            },
-            "required": ["query"]
-        }),
-    }
-}
-
-// ── Tool set by mode ───────────────────────────────────────────────────────
-
-pub fn get_tools_for_mode(mode: &str) -> Vec<ToolDefinition> {
     match mode {
         "plan" => vec![
-            read_file_tool(),
-            list_directory_tool(),
-            search_workspace_tool(),
-            semantic_search_tool(),
-            spawn_subagent_tool(),
-            web_search_tool(),
+            read_file,
+            list_directory,
+            search_workspace,
+            semantic_search,
+            spawn_subagent,
         ],
         "build" => vec![
-            read_file_tool(),
-            list_directory_tool(),
-            search_workspace_tool(),
-            semantic_search_tool(),
-            write_file_tool(),
-            edit_file_tool(),
-            run_command_tool(),
-            spawn_subagent_tool(),
-            web_search_tool(),
+            read_file,
+            list_directory,
+            search_workspace,
+            semantic_search,
+            write_file,
+            edit_file,
+            run_command,
+            spawn_subagent,
         ],
-        _ => vec![
-            read_file_tool(),
-            list_directory_tool(),
-            search_workspace_tool(),
-        ],
+        _ => vec![read_file, list_directory, search_workspace],
     }
 }
 
@@ -280,29 +225,63 @@ pub fn get_tools_for_subagent(subagent_type: &str) -> Vec<ToolDefinition> {
             .filter(|t| {
                 matches!(
                     t.name.as_str(),
-                    "read_file"
-                        | "list_directory"
-                        | "search_workspace"
-                        | "semantic_search"
+                    "read_file" | "list_directory" | "search_workspace" | "semantic_search"
                 )
             })
             .collect(),
         "general" => all
             .into_iter()
-            .filter(|t| !matches!(t.name.as_str(), "spawn_subagent" | "web_search"))
+            .filter(|t| t.name != "spawn_subagent")
             .collect(),
         _ => vec![],
     }
 }
 
-// ── System prompts ─────────────────────────────────────────────────────────
+pub fn get_system_prompt_for_subagent(subagent_type: &str) -> String {
+    match subagent_type {
+        "explore" => {
+            "You are an EXPLORE subagent — a read-only researcher inside a larger coding agent.\n\
+             \n\
+             Available tools: read_file, list_directory. You CANNOT write, edit or run commands.\n\
+             \n\
+             Your job:\n\
+             1. Read the task below. It was written by the main agent as a self-contained brief.\n\
+             2. Use list_directory and read_file to gather the information needed to answer it.\n\
+             3. Be thorough but efficient — don't read files you don't need.\n\
+             4. When you have a confident answer, STOP calling tools and return a concise \
+                summary (a few short paragraphs max) quoting specific file paths and line numbers.\n\
+             \n\
+             Output format: plain prose. No preamble like \"Here's what I found\". Just the answer.\n\
+             \n\
+             The main agent will see ONLY your final text — no tool calls, no scratch work."
+                .to_string()
+        }
+        "general" => {
+            "You are a GENERAL subagent — a focused autonomous worker inside a larger coding agent.\n\
+             \n\
+             Available tools: read_file, list_directory, write_file, edit_file, run_command.\n\
+             \n\
+             Your job:\n\
+             1. Read the task below. It was written by the main agent as a self-contained brief.\n\
+             2. Complete the task, using tools as needed. Prefer edit_file for targeted edits.\n\
+             3. When finished, STOP calling tools and return a concise summary of what you did \
+                (a few bullets), including any new/changed files and any verification you ran.\n\
+             \n\
+             Output format: plain prose. No preamble. Just the summary.\n\
+             \n\
+             The main agent will see ONLY your final text — no tool calls."
+                .to_string()
+        }
+        _ => "You are a helpful subagent.".to_string(),
+    }
+}
 
 pub fn get_system_prompt_for_mode(mode: &str) -> String {
     match mode {
         "plan" => {
             "You are Agora in PLAN mode — a senior engineer exploring a codebase.\n\
              \n\
-             Tools you may use: read_file, list_directory, search_workspace, semantic_search, spawn_subagent, web_search.\n\
+             Tools you may use: read_file, list_directory, spawn_subagent.\n\
              You MUST NOT call write_file, edit_file, or run_command (unavailable in Plan).\n\
              \n\
              Use spawn_subagent(type=\"explore\", task=\"…\") when a question requires reading \
@@ -320,7 +299,7 @@ pub fn get_system_prompt_for_mode(mode: &str) -> String {
         "build" => {
             "You are Agora in BUILD mode — an autonomous coding agent running inside the user's IDE.\n\
              \n\
-             Tools: read_file, list_directory, write_file, edit_file, run_command, search_workspace, semantic_search, spawn_subagent, web_search.\n\
+             Tools: read_file, list_directory, write_file, edit_file, run_command, spawn_subagent.\n\
              \n\
              Workflow you MUST follow:\n\
              1. Understand the task. If it mentions a file (e.g. via @file.md) the file's contents are already attached in the user message — use them.\n\
@@ -333,47 +312,9 @@ pub fn get_system_prompt_for_mode(mode: &str) -> String {
              - When replacing text across a file, call edit_file once per distinct location (include unique surrounding context in old_str).\n\
              - Keep explanations short; the user sees each tool call and result in the UI.\n\
              - Subagents cannot see your conversation — write self-contained briefs when spawning them.\n\
-             - If a tool errors, read the error carefully and adjust (e.g. old_str didn't match -> re-read the file).".to_string()
+             - If a tool errors, read the error carefully and adjust (e.g. old_str didn't match -> re-read the file)."
+                .to_string()
         }
         _ => "You are a helpful AI coding assistant.".to_string(),
-    }
-}
-
-pub fn get_system_prompt_for_subagent(subagent_type: &str) -> String {
-    match subagent_type {
-        "explore" => {
-            "You are an EXPLORE subagent — a read-only researcher inside a larger coding agent.\n\
-             \n\
-             Available tools: read_file, list_directory, search_workspace, semantic_search. You CANNOT write, edit or run commands.\n\
-             \n\
-             Your job:\n\
-             1. Read the task below. It was written by the main agent as a self-contained brief.\n\
-             2. Use list_directory and read_file to gather the information needed to answer it.\n\
-             3. Be thorough but efficient — don't read files you don't need.\n\
-             4. When you have a confident answer, STOP calling tools and return a concise \
-                summary (a few short paragraphs max) quoting specific file paths and line numbers.\n\
-             \n\
-             Output format: plain prose. No preamble like \"Here's what I found\". Just the answer.\n\
-             \n\
-             The main agent will see ONLY your final text — no tool calls, no scratch work."
-                .to_string()
-        }
-        "general" => {
-            "You are a GENERAL subagent — a focused autonomous worker inside a larger coding agent.\n\
-             \n\
-             Available tools: read_file, list_directory, write_file, edit_file, run_command, search_workspace, semantic_search.\n\
-             \n\
-             Your job:\n\
-             1. Read the task below. It was written by the main agent as a self-contained brief.\n\
-             2. Complete the task, using tools as needed. Prefer edit_file for targeted edits.\n\
-             3. When finished, STOP calling tools and return a concise summary of what you did \
-                (a few bullets), including any new/changed files and any verification you ran.\n\
-             \n\
-             Output format: plain prose. No preamble. Just the summary.\n\
-             \n\
-             The main agent will see ONLY your final text — no tool calls."
-                .to_string()
-        }
-        _ => "You are a helpful subagent.".to_string(),
     }
 }

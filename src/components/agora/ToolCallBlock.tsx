@@ -1,4 +1,3 @@
-'use client';
 
 import React from 'react';
 import { CheckCircle2, XCircle, Loader2, ChevronDown, ChevronRight } from 'lucide-react';
@@ -33,7 +32,7 @@ const toolNameColors: Record<string, string> = {
 };
 
 export function ToolCallBlock({ toolCall, isExpanded, onToggle }: ToolCallBlockProps) {
-  const colorClass = toolNameColors[toolCall.name] || 'text-foreground';
+  const colorClass = toolNameColors[toolCall.name || toolCall.type] || 'text-foreground';
 
   return (
     <div className="border border-border rounded-lg overflow-hidden">
@@ -47,8 +46,8 @@ export function ToolCallBlock({ toolCall, isExpanded, onToggle }: ToolCallBlockP
           <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
         )}
         <StatusIcon status={toolCall.status} />
-        <span className={`font-mono font-medium ${colorClass}`}>{toolCall.name}</span>
-        <span className="text-muted-foreground truncate flex-1 text-left">{toolCall.input}</span>
+        <span className={`font-mono font-medium ${colorClass}`}>{toolCall.name || toolCall.type}</span>
+        <span className="text-muted-foreground truncate flex-1 text-left">{toolCall.input || toolCall.target}</span>
         {toolCall.duration && (
           <Badge variant="secondary" className="text-[10px] h-4 px-1.5 font-mono shrink-0">
             {toolCall.duration}ms
@@ -59,7 +58,7 @@ export function ToolCallBlock({ toolCall, isExpanded, onToggle }: ToolCallBlockP
         <div className="px-3 py-2 space-y-2 bg-muted/10">
           <div>
             <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-1">Input</div>
-            <code className="text-xs font-mono text-foreground/80 break-all">{toolCall.input}</code>
+            <code className="text-xs font-mono text-foreground/80 break-all">{toolCall.input || toolCall.target}</code>
           </div>
           {toolCall.output && (
             <div>

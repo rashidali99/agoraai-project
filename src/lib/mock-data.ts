@@ -474,7 +474,7 @@ export const supportedProviders = [
 
 // ── Configured Providers ──
 export const mockProviders: Provider[] = [
-  { id: 'prov-1', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-...xxxx', model: 'gpt-4o', isEnabled: true, isActive: true, supportedProviderId: 'openai' },
+  { id: 'prov-1', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-...xxxx', model: 'gpt-4o', isEnabled: true, isActive: true, type: 'openai', supportedProviderId: 'openai' },
 ];
 
 // ── MCP Servers (no filesystem — it's a default tool) ──

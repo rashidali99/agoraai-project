@@ -1,4 +1,3 @@
-'use client';
 
 import React from 'react';
 import { CheckCircle2, Circle, Loader2, MessageSquare } from 'lucide-react';
